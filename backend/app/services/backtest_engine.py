@@ -1,140 +1,120 @@
 """
-Backtest engine: executes strategy code in a restricted sandbox,
-generates simulated price data, and computes performance metrics.
+Backtest engine: executes strategy code in a subprocess sandbox,
+fetches real CN equity daily data, and computes performance metrics.
 """
+from __future__ import annotations
+
 import math
-import random
 from typing import Any
 
+from sqlalchemy.orm import Session
 
-def generate_price_data(
-    start_date: str, end_date: str, initial_price: float = 100.0
-) -> list[dict]:
-    """Generate simulated daily OHLCV price data."""
-    from datetime import datetime, timedelta
-
-    start = datetime.strptime(start_date, "%Y-%m-%d")
-    end = datetime.strptime(end_date, "%Y-%m-%d")
-    days = (end - start).days
-    if days <= 0:
-        days = 252
-
-    prices = []
-    price = initial_price
-    for i in range(days):
-        date = start + timedelta(days=i)
-        if date.weekday() >= 5:
-            continue
-        change = random.gauss(0.0005, 0.02)
-        open_p = price
-        close_p = price * (1 + change)
-        high_p = max(open_p, close_p) * (1 + abs(random.gauss(0, 0.005)))
-        low_p = min(open_p, close_p) * (1 - abs(random.gauss(0, 0.005)))
-        volume = random.randint(100000, 5000000)
-        prices.append({
-            "date": date.strftime("%Y-%m-%d"),
-            "open": round(open_p, 2),
-            "high": round(high_p, 2),
-            "low": round(low_p, 2),
-            "close": round(close_p, 2),
-            "volume": volume,
-        })
-        price = close_p
-    return prices
+from app.services.market_data import (
+    MarketDataError,
+    get_or_fetch_cn_equity_daily_prices,
+    normalize_backtest_params,
+)
+from app.services.sandbox_runner import (
+    StrategyMemoryError,
+    StrategySandboxError,
+    StrategyTimeoutError,
+    StrategyValidationError,
+    execute_strategy_subprocess,
+)
 
 
-def compute_metrics(equity_curve: list[float], initial_capital: float) -> dict:
-    """Compute Sharpe ratio, max drawdown, total return, etc."""
-    if len(equity_curve) < 2:
-        return {"error": "Insufficient data"}
+def compute_metrics(equity_curve: list[float], initial_capital: float) -> dict[str, float]:
+    """Compute core performance metrics from an equity curve."""
+    if len(equity_curve) < 2 or initial_capital <= 0:
+        return {"error": "权益曲线数据不足。"}
 
     returns = []
     for i in range(1, len(equity_curve)):
-        r = (equity_curve[i] - equity_curve[i - 1]) / equity_curve[i - 1]
-        returns.append(r)
+        previous = equity_curve[i - 1]
+        current = equity_curve[i]
+        if previous <= 0:
+            returns.append(0.0)
+        else:
+            returns.append((current - previous) / previous)
 
-    total_return = (equity_curve[-1] - initial_capital) / initial_capital
-    avg_return = sum(returns) / len(returns) if returns else 0
-    std_return = (
-        math.sqrt(sum((r - avg_return) ** 2 for r in returns) / len(returns))
-        if returns
-        else 1
+    total_return = (equity_curve[-1] / initial_capital) - 1
+    average_return = sum(returns) / len(returns) if returns else 0.0
+    variance = sum((value - average_return) ** 2 for value in returns) / len(returns) if returns else 0.0
+    std_return = math.sqrt(variance)
+    downside_returns = [value for value in returns if value < 0]
+    downside_variance = (
+        sum(value**2 for value in downside_returns) / len(downside_returns)
+        if downside_returns
+        else 0.0
     )
-    sharpe_ratio = (avg_return / std_return) * math.sqrt(252) if std_return > 0 else 0
+    downside_std = math.sqrt(downside_variance)
 
     peak = equity_curve[0]
-    max_drawdown = 0
-    for val in equity_curve:
-        if val > peak:
-            peak = val
-        dd = (peak - val) / peak
-        if dd > max_drawdown:
-            max_drawdown = dd
+    max_drawdown = 0.0
+    for value in equity_curve:
+        peak = max(peak, value)
+        if peak > 0:
+            max_drawdown = max(max_drawdown, (peak - value) / peak)
 
-    win_trades = sum(1 for r in returns if r > 0)
-    win_rate = win_trades / len(returns) if returns else 0
+    periods = max(len(returns), 1)
+    annual_return = (equity_curve[-1] / initial_capital) ** (252 / periods) - 1 if equity_curve[-1] > 0 else -1.0
+    sharpe_ratio = (average_return / std_return) * math.sqrt(252) if std_return > 0 else 0.0
+    sortino_ratio = (average_return / downside_std) * math.sqrt(252) if downside_std > 0 else 0.0
+    calmar_ratio = annual_return / max_drawdown if max_drawdown > 0 else 0.0
+    win_rate = (sum(1 for value in returns if value > 0) / len(returns)) if returns else 0.0
 
     return {
         "total_return": round(total_return * 100, 2),
+        "annual_return": round(annual_return * 100, 2),
         "sharpe_ratio": round(sharpe_ratio, 4),
+        "sortino_ratio": round(sortino_ratio, 4),
+        "calmar_ratio": round(calmar_ratio, 4),
         "max_drawdown": round(max_drawdown * 100, 2),
         "win_rate": round(win_rate * 100, 2),
         "total_trades": len(returns),
         "final_equity": round(equity_curve[-1], 2),
-        "annual_return": round(total_return / max(len(equity_curve) / 252, 0.01) * 100, 2),
     }
 
 
-def run_backtest(code: str, params: dict) -> dict:
-    """
-    Execute strategy code in a sandboxed environment and return results.
-    The strategy code should define a `strategy(prices, capital)` function
-    that returns a list of equity values.
-    """
-    start_date = params.get("start_date", "2023-01-01")
-    end_date = params.get("end_date", "2024-01-01")
-    initial_capital = params.get("initial_capital", 100000.0)
-
-    prices = generate_price_data(start_date, end_date)
-    if not prices:
-        return {"error": "No price data generated"}
-
-    # Sandbox execution
-    sandbox_globals: dict[str, Any] = {
-        "__builtins__": {
-            "range": range, "len": len, "max": max, "min": min,
-            "abs": abs, "sum": sum, "round": round, "float": float,
-            "int": int, "list": list, "dict": dict, "enumerate": enumerate,
-            "zip": zip, "map": map, "filter": filter, "sorted": sorted,
-            "True": True, "False": False, "None": None,
-            "print": lambda *a, **k: None,
-        }
-    }
-    sandbox_locals: dict[str, Any] = {}
-
+def run_backtest(code: str, params: dict[str, Any], session: Session | None = None) -> dict[str, Any]:
+    """Execute a user strategy against real CN equity daily data."""
     try:
-        exec(code, sandbox_globals, sandbox_locals)
-    except Exception as e:
-        return {"error": f"Strategy code compilation error: {str(e)}"}
+        normalized_params = normalize_backtest_params(params)
+        prices = get_or_fetch_cn_equity_daily_prices(
+            session=session,
+            symbol=normalized_params["symbol"],
+            start_date=normalized_params["start_date"],
+            end_date=normalized_params["end_date"],
+            market=normalized_params["market"],
+            data_source=normalized_params["data_source"],
+        )
+        equity_curve = execute_strategy_subprocess(
+            code=code,
+            prices=prices,
+            capital=normalized_params["initial_capital"],
+        )
+    except (MarketDataError, StrategyValidationError, StrategyTimeoutError, StrategyMemoryError, StrategySandboxError) as exc:
+        return {"error": str(exc)}
 
-    strategy_fn = sandbox_locals.get("strategy")
-    if not callable(strategy_fn):
-        return {"error": "Strategy must define a `strategy(prices, capital)` function"}
+    if len(equity_curve) < 2:
+        return {"error": "策略必须返回至少两个点的权益曲线。"}
 
-    try:
-        equity_curve = strategy_fn(prices, initial_capital)
-    except Exception as e:
-        return {"error": f"Strategy execution error: {str(e)}"}
-
-    if not isinstance(equity_curve, list) or len(equity_curve) < 2:
-        return {"error": "Strategy must return a list of equity values"}
-
-    metrics = compute_metrics(equity_curve, initial_capital)
-    dates = [p["date"] for p in prices[: len(equity_curve)]]
+    result_prices = prices[: len(equity_curve)]
+    metrics = compute_metrics(equity_curve, normalized_params["initial_capital"])
+    if "error" in metrics:
+        return {"error": metrics["error"]}
 
     return {
         "metrics": metrics,
-        "equity_curve": [round(v, 2) for v in equity_curve],
-        "dates": dates,
-        "price_data": prices[: len(equity_curve)],
+        "equity_curve": [round(value, 2) for value in equity_curve],
+        "dates": [price["date"] for price in result_prices],
+        "price_data": result_prices,
+        "meta": {
+            "symbol": normalized_params["symbol"],
+            "market": normalized_params["market"],
+            "data_source": normalized_params["data_source"],
+            "data_points": len(result_prices),
+            "data_start": result_prices[0]["date"],
+            "data_end": result_prices[-1]["date"],
+        },
     }

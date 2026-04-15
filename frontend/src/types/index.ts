@@ -28,6 +28,9 @@ export interface StrategyCreate {
 }
 
 export interface BacktestParams {
+  symbol: string;
+  market?: string;
+  data_source?: string;
   start_date: string;
   end_date: string;
   initial_capital: number;
@@ -40,28 +43,14 @@ export interface BacktestSubmit {
 
 export interface BacktestMetrics {
   total_return: number;
+  annual_return: number;
   sharpe_ratio: number;
+  sortino_ratio: number;
+  calmar_ratio: number;
   max_drawdown: number;
   win_rate: number;
   total_trades: number;
   final_equity: number;
-  annual_return: number;
-}
-
-export interface BacktestResult {
-  id: number;
-  strategy_id: number;
-  status: string;
-  params?: BacktestParams;
-  result?: {
-    metrics: BacktestMetrics;
-    equity_curve: number[];
-    dates: string[];
-    price_data: PriceData[];
-  };
-  error_message?: string;
-  created_at?: string;
-  completed_at?: string;
 }
 
 export interface PriceData {
@@ -71,6 +60,35 @@ export interface PriceData {
   low: number;
   close: number;
   volume: number;
+  symbol: string;
+}
+
+export interface BacktestMeta {
+  symbol: string;
+  market: string;
+  data_source: string;
+  data_points: number;
+  data_start: string;
+  data_end: string;
+}
+
+export interface BacktestPayload {
+  metrics: BacktestMetrics;
+  equity_curve: number[];
+  dates: string[];
+  price_data: PriceData[];
+  meta: BacktestMeta;
+}
+
+export interface BacktestResult {
+  id: number;
+  strategy_id: number;
+  status: 'pending' | 'running' | 'completed' | 'failed' | string;
+  params?: BacktestParams;
+  result?: BacktestPayload;
+  error_message?: string;
+  created_at?: string;
+  completed_at?: string;
 }
 
 export interface TemplateItem {

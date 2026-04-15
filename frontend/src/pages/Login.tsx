@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Form, Input, Button, message, Tabs } from 'antd';
+import { Alert, Button, Form, Input, Tabs, message } from 'antd';
 import { UserOutlined, LockOutlined, MailOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
@@ -89,6 +89,12 @@ export default function Login() {
         <h1>QuantSaaS</h1>
         <p className="subtitle">量化策略研发平台</p>
         <Tabs items={items} centered />
+        <Alert
+          type="info"
+          showIcon
+          message="Demo 账号"
+          description="用户名 demo，密码 demo123456。首次打开可以直接登录查看模板策略和现成回测链路。"
+        />
       </div>
     </div>
   );

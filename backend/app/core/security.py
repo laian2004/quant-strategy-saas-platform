@@ -8,7 +8,10 @@ from fastapi.security import OAuth2PasswordBearer
 
 from app.core.config import settings
 
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+# Use PBKDF2 as the primary scheme to avoid passlib/bcrypt compatibility
+# issues on modern bcrypt releases, while still allowing legacy bcrypt
+# hashes to be verified when a compatible backend is installed.
+pwd_context = CryptContext(schemes=["pbkdf2_sha256", "bcrypt"], deprecated="auto")
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
 
 

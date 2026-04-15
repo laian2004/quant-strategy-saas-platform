@@ -26,6 +26,9 @@ frontend/.vite/
 .DS_Store
 Thumbs.db
 
+# Temporary artifacts
+tmp/
+
 # Terraform
 .terraform/
 *.tfstate

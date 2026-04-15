@@ -1,0 +1,101 @@
+services:
+  - type: web
+    name: quant-saas-api
+    runtime: docker
+    rootDir: backend
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    healthCheckPath: /api/health
+    autoDeployTrigger: checksPass
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: quant-saas-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: quant-saas-redis
+          property: connectionString
+      - key: CELERY_BROKER_URL
+        fromService:
+          type: keyvalue
+          name: quant-saas-redis
+          property: connectionString
+      - key: CELERY_RESULT_BACKEND
+        fromService:
+          type: keyvalue
+          name: quant-saas-redis
+          property: connectionString
+      - key: FRONTEND_ORIGIN
+        sync: false
+      - key: SECRET_KEY
+        generateValue: true
+      - key: SEED_DEMO_DATA
+        value: "true"
+      - key: DEMO_USERNAME
+        value: demo
+      - key: DEMO_EMAIL
+        value: demo@quantsaas.local
+      - key: DEMO_PASSWORD
+        value: demo123456
+      - key: EXECUTION_TIMEOUT_SECONDS
+        value: "10"
+      - key: EXECUTION_MEMORY_MB
+        value: "256"
+      - key: EXECUTION_OUTPUT_LIMIT_CHARS
+        value: "8000"
+
+  - type: worker
+    name: quant-saas-worker
+    runtime: docker
+    rootDir: backend
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    dockerCommand: python -m app.tasks.worker_entry
+    autoDeployTrigger: checksPass
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: quant-saas-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: quant-saas-redis
+          property: connectionString
+      - key: CELERY_BROKER_URL
+        fromService:
+          type: keyvalue
+          name: quant-saas-redis
+          property: connectionString
+      - key: CELERY_RESULT_BACKEND
+        fromService:
+          type: keyvalue
+          name: quant-saas-redis
+          property: connectionString
+      - key: SECRET_KEY
+        generateValue: true
+      - key: SEED_DEMO_DATA
+        value: "true"
+      - key: DEMO_USERNAME
+        value: demo
+      - key: DEMO_EMAIL
+        value: demo@quantsaas.local
+      - key: DEMO_PASSWORD
+        value: demo123456
+      - key: EXECUTION_TIMEOUT_SECONDS
+        value: "10"
+      - key: EXECUTION_MEMORY_MB
+        value: "256"
+      - key: EXECUTION_OUTPUT_LIMIT_CHARS
+        value: "8000"
+
+  - type: keyvalue
+    name: quant-saas-redis
+    ipAllowList: []
+
+databases:
+  - name: quant-saas-db
+    plan: basic-256mb
+    postgresMajorVersion: "17"

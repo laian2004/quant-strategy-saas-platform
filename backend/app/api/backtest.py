@@ -1,13 +1,14 @@
-from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 from typing import List
+from fastapi import APIRouter, Depends, HTTPException
 
 from app.core.database import get_db
 from app.core.security import get_current_user_id
-from app.models.strategy import Strategy
 from app.models.backtest import BacktestResult
-from app.schemas.backtest import BacktestSubmit, BacktestStatusResponse, BacktestReportResponse
+from app.models.strategy import Strategy
+from app.schemas.backtest import BacktestReportResponse, BacktestStatusResponse, BacktestSubmit
+from app.services.market_data import MarketDataError, normalize_backtest_params
 from app.tasks.backtest_task import run_backtest_task
 
 router = APIRouter(prefix="/api/backtest", tags=["backtest"])
@@ -26,18 +27,24 @@ async def submit_backtest(
     if not strategy:
         raise HTTPException(status_code=404, detail="Strategy not found")
 
+    try:
+        normalized_params = normalize_backtest_params(data.params.model_dump())
+    except MarketDataError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     bt = BacktestResult(
         strategy_id=data.strategy_id,
         user_id=user_id,
         status="pending",
-        params=data.params,
+        params=normalized_params,
     )
     db.add(bt)
     await db.flush()
+    await db.commit()
     await db.refresh(bt)
 
     # Dispatch Celery task (with mock fallback)
-    run_backtest_task.delay(bt.id, strategy.code, data.params)
+    run_backtest_task.delay(bt.id, strategy.code, normalized_params)
 
     return bt
 

@@ -1,6 +1,17 @@
 version: "3.8"
 
 services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: quantsaas
+      POSTGRES_USER: quantsaas
+      POSTGRES_PASSWORD: quantsaas
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
   redis:
     image: redis:7-alpine
     ports:
@@ -13,24 +24,30 @@ services:
     ports:
       - "8000:8000"
     environment:
-      - DATABASE_URL=sqlite+aiosqlite:///./quant_saas.db
+      - DATABASE_URL=postgresql+asyncpg://quantsaas:quantsaas@postgres:5432/quantsaas
       - REDIS_URL=redis://redis:6379/0
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/1
       - SECRET_KEY=change-me-in-production
+      - FRONTEND_ORIGIN=http://localhost
+      - SEED_DEMO_DATA=true
     depends_on:
+      - postgres
       - redis
 
   celery-worker:
     build: ./backend
-    command: celery -A app.tasks.celery_app:get_celery_app worker --loglevel=info
+    command: python -m app.tasks.worker_entry
     environment:
-      - DATABASE_URL=sqlite+aiosqlite:///./quant_saas.db
+      - DATABASE_URL=postgresql+asyncpg://quantsaas:quantsaas@postgres:5432/quantsaas
       - REDIS_URL=redis://redis:6379/0
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/1
       - SECRET_KEY=change-me-in-production
+      - FRONTEND_ORIGIN=http://localhost
+      - SEED_DEMO_DATA=true
     depends_on:
+      - postgres
       - redis
       - backend
 
@@ -42,4 +59,5 @@ services:
       - backend
 
 volumes:
+  postgres_data:
   redis_data:

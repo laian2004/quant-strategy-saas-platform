@@ -17,8 +17,8 @@ def _execute_backtest(backtest_id: int, strategy_code: str, params: dict):
     from app.core.config import settings
     from app.models.backtest import BacktestResult
 
-    # Use sync engine for task context
-    sync_url = settings.DATABASE_URL.replace("+aiosqlite", "")
+    # Use a sync engine in the worker/mock task context.
+    sync_url = settings.sync_database_url
     engine = create_engine(sync_url)
 
     with Session(engine) as session:
@@ -31,7 +31,7 @@ def _execute_backtest(backtest_id: int, strategy_code: str, params: dict):
         session.commit()
 
         try:
-            result = run_backtest(strategy_code, params or {})
+            result = run_backtest(strategy_code, params or {}, session=session)
             if "error" in result:
                 bt.status = "failed"
                 bt.error_message = result["error"]
